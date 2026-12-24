@@ -478,30 +478,11 @@ export function ChecklistScreen({
                   {item.id === 'legal-docs' && (
                     <View style={styles.vinCard}>
                       <Text style={styles.vinTitle}>
-                        Consulta Oficial RUNT / SIMIT {record.vehicle.plate ? `(${record.vehicle.plate})` : ''}
+                        Registro Rápido Legal {record.vehicle.plate ? `(${record.vehicle.plate})` : ''}
                       </Text>
-                      <View style={styles.linkBtnRow}>
-                        <TouchableOpacity
-                          style={styles.portalBtn}
-                          onPress={() =>
-                            Linking.openURL('https://www.runt.gov.co/consultaCiudadana/#/consultaVehiculo')
-                          }
-                        >
-                          <Ionicons name="open-outline" size={14} color={COLORS.primaryAccent} />
-                          <Text style={styles.portalBtnText}>Abrir RUNT (SOAT / RTM)</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.portalBtn}
-                          onPress={() =>
-                            Linking.openURL('https://www.fcm.org.co/simit/#/home-public')
-                          }
-                        >
-                          <Ionicons name="open-outline" size={14} color={COLORS.primaryAccent} />
-                          <Text style={styles.portalBtnText}>Abrir SIMIT (Multas)</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      <Text style={styles.legalSubLabel}>Registra lo que encontraste para generar la observación:</Text>
+                      <Text style={styles.legalSubLabel}>
+                        Marca el estado en 1 toque para redactar la observación al instante:
+                      </Text>
 
                       <View style={styles.legalRow}>
                         <Text style={styles.legalField}>SOAT:</Text>
@@ -567,6 +548,24 @@ export function ChecklistScreen({
                         <Ionicons name="checkmark-done-outline" size={15} color={COLORS.primaryText} />
                         <Text style={styles.applyLegalBtnText}>Generar observación y evaluar</Text>
                       </TouchableOpacity>
+
+                      <View style={styles.linkBtnRow}>
+                        <TouchableOpacity
+                          onPress={() =>
+                            Linking.openURL('https://www.runt.gov.co/consultaCiudadana/#/consultaVehiculo')
+                          }
+                        >
+                          <Text style={styles.subtleLink}>Ver RUNT</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.subtleLinkSep}>•</Text>
+                        <TouchableOpacity
+                          onPress={() =>
+                            Linking.openURL('https://www.fcm.org.co/simit/#/home-public')
+                          }
+                        >
+                          <Text style={styles.subtleLink}>Ver SIMIT</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   )}
 
@@ -945,4 +944,6 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   applyLegalBtnText: { color: COLORS.primaryText, fontSize: 12.5, fontWeight: '700' },
+  subtleLink: { fontSize: 11.5, color: COLORS.primaryAccent, fontWeight: '600' },
+  subtleLinkSep: { fontSize: 11.5, color: COLORS.textMuted },
 });

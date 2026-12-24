@@ -17,6 +17,14 @@ async function getOcrWorker() {
   return ocrWorkerPromise;
 }
 
+let docOcrWorkerPromise = null;
+async function getDocOcrWorker() {
+  if (!docOcrWorkerPromise) {
+    docOcrWorkerPromise = createWorker('eng');
+  }
+  return docOcrWorkerPromise;
+}
+
 const KNOWLEDGE_BASE = [
   {
     keywords: ['chocado', 'choque', 'estrellado', 'golpe', 'puntas', 'chasis', 'paral', 'estructura'],
@@ -304,6 +312,88 @@ const server = http.createServer(async (req, res) => {
         }
       } catch (err) {
         sendJson(res, 500, { error: 'OCR processing failed' });
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && req.url === '/api/legal/ocr') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 8 * 1024 * 1024) req.destroy();
+    });
+    req.on('end', async () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        const rawB64 = String(parsed.imageBase64 || '');
+        const cleanB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+        if (!cleanB64) {
+          sendJson(res, 400, { error: 'imageBase64 is required' });
+          return;
+        }
+        const imgBuffer = Buffer.from(cleanB64, 'base64');
+        const worker = await getDocOcrWorker();
+        const { data } = await worker.recognize(imgBuffer);
+        const rawText = String(data?.text || '');
+        const norm = normalize(rawText);
+
+        // Detectar fechas (DD/MM/YYYY o YYYY-MM-DD)
+        const dates = rawText.match(/\b(?:\d{2}[\/\-]\d{2}[\/\-]\d{4}|\d{4}[\/\-]\d{2}[\/\-]\d{2})\b/g) || [];
+
+        let soat = 'Vigente';
+        if (norm.includes('soat') && (norm.includes('vencid') || norm.includes('no vigente') || norm.includes('inactiv'))) {
+          soat = 'Vencido';
+        }
+
+        let rtm = 'Vigente';
+        if ((norm.includes('rtm') || norm.includes('tecnomec') || norm.includes('revision')) && (norm.includes('vencid') || norm.includes('no vigente'))) {
+          rtm = 'Vencida';
+        } else if (norm.includes('no aplica')) {
+          rtm = 'No aplica';
+        }
+
+        let lien = 'Sin prendas/embargos';
+        if (
+          (norm.includes('prenda') || norm.includes('embargo') || norm.includes('limitacion')) &&
+          !norm.includes('sin prenda') &&
+          !norm.includes('sin limitacion') &&
+          !norm.includes('no registra') &&
+          !norm.includes('ninguna')
+        ) {
+          lien = 'Con prenda o embargo';
+        }
+
+        let fines = 'Sin multas';
+        if (
+          (norm.includes('comparendo') || norm.includes('multa')) &&
+          !norm.includes('sin multa') &&
+          !norm.includes('sin comparendo') &&
+          !norm.includes('paz y salvo') &&
+          !norm.includes('no registra')
+        ) {
+          fines = 'Con multas SIMIT';
+        }
+
+        const hasLegalKeywords =
+          norm.includes('soat') ||
+          norm.includes('runt') ||
+          norm.includes('rtm') ||
+          norm.includes('tecnomec') ||
+          norm.includes('simit') ||
+          dates.length > 0;
+
+        sendJson(res, 200, {
+          detected: hasLegalKeywords,
+          soat,
+          rtm,
+          lien,
+          fines,
+          dates: dates.slice(0, 4),
+          rawText: rawText.slice(0, 400),
+        });
+      } catch {
+        sendJson(res, 500, { error: 'Legal OCR processing failed' });
       }
     });
     return;
