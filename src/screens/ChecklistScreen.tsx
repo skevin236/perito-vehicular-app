@@ -21,7 +21,11 @@ import {
   ItemResult,
 } from '../types/inspection';
 import { computeInspectionStats } from '../utils/scoring';
-import { analyzeVinCloud, VinAnalysisResult } from '../utils/vinValidator';
+import {
+  analyzeVinCloud,
+  extractVinFromPhotoCloud,
+  VinAnalysisResult,
+} from '../utils/vinValidator';
 
 interface ChecklistScreenProps {
   record: InspectionRecord | null;
@@ -41,6 +45,8 @@ export function ChecklistScreen({
   const [vinInput, setVinInput] = useState('');
   const [vinResult, setVinResult] = useState<VinAnalysisResult | null>(null);
   const [vinLoading, setVinLoading] = useState(false);
+  const [vinNotice, setVinNotice] = useState<string | null>(null);
+  const [lastVinPhotoB64, setLastVinPhotoB64] = useState<string | null>(null);
 
   const allItems = useMemo(
     () => (record ? getItemsForVehicle(record.vehicle.type) : []),
@@ -91,70 +97,7 @@ export function ChecklistScreen({
     });
   };
 
-  const addPhoto = async (itemId: string, source: 'camera' | 'library') => {
-    try {
-      if (source === 'camera') {
-        const perm = await ImagePicker.requestCameraPermissionsAsync();
-        if (!perm.granted) {
-          Alert.alert('Permiso requerido', 'Activa el permiso de cámara para tomar evidencias.');
-          return;
-        }
-        const res = await ImagePicker.launchCameraAsync({
-          mediaTypes: ['images'],
-          quality: 0.7,
-        });
-        if (!res.canceled && res.assets[0]?.uri) {
-          const current = getItemResult(itemId);
-          onUpdateItem(itemId, {
-            ...current,
-            photos: [...current.photos, res.assets[0].uri],
-            updatedAt: new Date().toISOString(),
-          });
-        }
-      } else {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) {
-          Alert.alert('Permiso requerido', 'Activa el permiso de galería para adjuntar fotos.');
-          return;
-        }
-        const res = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'],
-          quality: 0.7,
-        });
-        if (!res.canceled && res.assets[0]?.uri) {
-          const current = getItemResult(itemId);
-          onUpdateItem(itemId, {
-            ...current,
-            photos: [...current.photos, res.assets[0].uri],
-            updatedAt: new Date().toISOString(),
-          });
-        }
-      }
-    } catch {
-      Alert.alert('Error', 'No se pudo cargar la imagen en este dispositivo.');
-    }
-  };
-
-  const removePhoto = (itemId: string, index: number) => {
-    const current = getItemResult(itemId);
-    onUpdateItem(itemId, {
-      ...current,
-      photos: current.photos.filter((_, i) => i !== index),
-      updatedAt: new Date().toISOString(),
-    });
-  };
-
-  const handleAnalyzeVin = async () => {
-    const clean = vinInput.trim().toUpperCase().replace(/\s+/g, '');
-    if (!clean) {
-      Alert.alert('Ingresa un VIN', 'Escribe o pega los 17 caracteres del número de chasis (VIN) para analizarlo.');
-      return;
-    }
-    setVinLoading(true);
-    const analysis = await analyzeVinCloud(clean);
-    setVinResult(analysis);
-    setVinLoading(false);
-
+  const applyVinAnalysisToItem = (analysis: VinAnalysisResult) => {
     const current = getItemResult('legal-vin');
     const autoNote = `VIN: ${analysis.vin} | Resultado: ${analysis.verdict} (${analysis.manufacturer}, ${analysis.country}, Año ${analysis.modelYear})`;
     const nextNotes = current.notes.includes(`VIN: ${analysis.vin}`)
@@ -176,6 +119,103 @@ export function ChecklistScreen({
       notes: nextNotes,
       updatedAt: new Date().toISOString(),
     });
+  };
+
+  const scanVinPhoto = async (base64OrUri: string) => {
+    setVinLoading(true);
+    setVinNotice('Leyendo el VIN desde la foto...');
+    const ocr = await extractVinFromPhotoCloud(base64OrUri);
+    setVinLoading(false);
+
+    if (ocr.detectedVin) {
+      setVinInput(ocr.detectedVin);
+      if (ocr.analysis) {
+        setVinResult(ocr.analysis);
+        setVinNotice(`VIN detectado en la foto: ${ocr.detectedVin}`);
+        applyVinAnalysisToItem(ocr.analysis);
+      } else {
+        setVinResult(null);
+        setVinNotice(
+          `Se leyó parcialmente "${ocr.detectedVin}" (${ocr.detectedVin.length} caracteres). Complétalo a 17 caracteres y toca Analizar.`
+        );
+      }
+    } else {
+      setVinNotice(
+        'No se pudo leer el VIN con claridad en la foto (reflejo o ángulo). Escríbelo arriba y toca Analizar.'
+      );
+    }
+  };
+
+  const addPhoto = async (itemId: string, source: 'camera' | 'library') => {
+    try {
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        quality: 0.7,
+        base64: itemId === 'legal-vin',
+      };
+
+      let res: ImagePicker.ImagePickerResult;
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Permiso requerido', 'Activa el permiso de cámara para tomar evidencias.');
+          return;
+        }
+        res = await ImagePicker.launchCameraAsync(options);
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Permiso requerido', 'Activa el permiso de galería para adjuntar fotos.');
+          return;
+        }
+        res = await ImagePicker.launchImageLibraryAsync(options);
+      }
+
+      if (!res.canceled && res.assets[0]?.uri) {
+        const asset = res.assets[0];
+        const current = getItemResult(itemId);
+        onUpdateItem(itemId, {
+          ...current,
+          photos: [...current.photos, asset.uri],
+          updatedAt: new Date().toISOString(),
+        });
+
+        if (itemId === 'legal-vin') {
+          const b64 = asset.base64 || (asset.uri.startsWith('data:image') ? asset.uri : null);
+          if (b64) {
+            setLastVinPhotoB64(b64);
+            scanVinPhoto(b64);
+          }
+        }
+      }
+    } catch {
+      Alert.alert('Error', 'No se pudo cargar la imagen en este dispositivo.');
+    }
+  };
+
+  const removePhoto = (itemId: string, index: number) => {
+    const current = getItemResult(itemId);
+    onUpdateItem(itemId, {
+      ...current,
+      photos: current.photos.filter((_, i) => i !== index),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleAnalyzeVin = async () => {
+    const clean = vinInput.trim().toUpperCase().replace(/\s+/g, '');
+    if (!clean) {
+      setVinNotice(
+        'Escribe o pega el VIN arriba, o sube una foto clara de la plaqueta para leerlo automáticamente.'
+      );
+      return;
+    }
+    setVinNotice(null);
+    setVinLoading(true);
+    const analysis = await analyzeVinCloud(clean);
+    setVinResult(analysis);
+    setVinLoading(false);
+    applyVinAnalysisToItem(analysis);
   };
 
   const renderStatusPill = (status: InspectionStatus) => {
@@ -315,12 +355,15 @@ export function ChecklistScreen({
                       <View style={styles.vinInputRow}>
                         <TextInput
                           style={styles.vinInput}
-                          placeholder="Ej: 1HGCM82633A004352 (17 caracteres)"
+                          placeholder="VIN de 17 caracteres"
                           placeholderTextColor={COLORS.textMuted}
                           autoCapitalize="characters"
                           maxLength={20}
                           value={vinInput}
-                          onChangeText={(txt) => setVinInput(txt.toUpperCase())}
+                          onChangeText={(txt) => {
+                            setVinInput(txt.toUpperCase());
+                            setVinNotice(null);
+                          }}
                         />
                         <TouchableOpacity
                           style={[styles.vinBtn, vinLoading && { opacity: 0.6 }]}
@@ -333,6 +376,23 @@ export function ChecklistScreen({
                           </Text>
                         </TouchableOpacity>
                       </View>
+
+                      {lastVinPhotoB64 && (
+                        <TouchableOpacity
+                          style={styles.rescanBtn}
+                          onPress={() => scanVinPhoto(lastVinPhotoB64)}
+                          disabled={vinLoading}
+                        >
+                          <Ionicons name="aperture-outline" size={14} color={COLORS.primaryAccent} />
+                          <Text style={styles.rescanBtnText}>
+                            Volver a leer VIN desde la última foto
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {vinNotice && (
+                        <Text style={styles.vinNoticeText}>{vinNotice}</Text>
+                      )}
 
                       {vinResult && (
                         <View
@@ -703,4 +763,17 @@ const styles = StyleSheet.create({
   vinSummary: { fontSize: 12, color: COLORS.text, lineHeight: 17 },
   vinMeta: { fontSize: 11.5, fontWeight: '600', color: COLORS.text, marginTop: 2 },
   vinIssue: { fontSize: 11.5, color: COLORS.critText, lineHeight: 16 },
+  rescanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  rescanBtnText: { fontSize: 12, fontWeight: '600', color: COLORS.primaryAccent },
+  vinNoticeText: { fontSize: 12, color: COLORS.warnText, lineHeight: 16, fontWeight: '500' },
 });

@@ -200,3 +200,38 @@ export async function analyzeVinCloud(rawVin: string): Promise<VinAnalysisResult
   }
   return analyzeVinLocally(clean);
 }
+
+export const VIN_OCR_API_URL =
+  'https://peritopro-inspector-api-845031178985.us-east1.run.app/api/vin/ocr';
+
+export async function extractVinFromPhotoCloud(imageBase64: string): Promise<{
+  found: boolean;
+  detectedVin: string;
+  rawText: string;
+  analysis: VinAnalysisResult | null;
+}> {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    const res = await fetch(VIN_OCR_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64 }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        found: Boolean(data.found),
+        detectedVin: String(data.detectedVin || ''),
+        rawText: String(data.rawText || ''),
+        analysis: data.analysis ?? null,
+      };
+    }
+  } catch {
+    // Error de red o timeout
+  }
+  return { found: false, detectedVin: '', rawText: '', analysis: null };
+}
+

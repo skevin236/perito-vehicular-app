@@ -1,6 +1,21 @@
 const http = require('http');
+const { createWorker } = require('tesseract.js');
 
 const PORT = Number(process.env.PORT) || 8080;
+
+let ocrWorkerPromise = null;
+async function getOcrWorker() {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = (async () => {
+      const worker = await createWorker('eng');
+      await worker.setParameters({
+        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+      });
+      return worker;
+    })();
+  }
+  return ocrWorkerPromise;
+}
 
 const KNOWLEDGE_BASE = [
   {
@@ -238,6 +253,57 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, analyzeVinServer(vin));
       } catch {
         sendJson(res, 400, { error: 'Invalid JSON payload' });
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && req.url === '/api/vin/ocr') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 8 * 1024 * 1024) req.destroy();
+    });
+    req.on('end', async () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        const rawB64 = String(parsed.imageBase64 || '');
+        const cleanB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+        if (!cleanB64) {
+          sendJson(res, 400, { error: 'imageBase64 is required' });
+          return;
+        }
+        const imgBuffer = Buffer.from(cleanB64, 'base64');
+        const worker = await getOcrWorker();
+        const { data } = await worker.recognize(imgBuffer);
+        const rawText = String(data?.text || '').toUpperCase();
+        const cleaned = rawText.replace(/[^A-Z0-9]/g, '');
+
+        // Buscar secuencia de 17 caracteres alfanuméricos válida como candidato de VIN
+        const match17 = rawText
+          .split(/\s+/)
+          .map((t) => t.replace(/[^A-Z0-9]/g, ''))
+          .find((t) => t.length === 17);
+
+        const candidate = match17 || (cleaned.length >= 17 ? cleaned.slice(0, 17) : cleaned);
+        if (candidate && candidate.length >= 11) {
+          const analysis = candidate.length === 17 ? analyzeVinServer(candidate) : null;
+          sendJson(res, 200, {
+            found: candidate.length === 17,
+            detectedVin: candidate,
+            rawText: rawText.slice(0, 300),
+            analysis,
+          });
+        } else {
+          sendJson(res, 200, {
+            found: false,
+            detectedVin: '',
+            rawText: rawText.slice(0, 300),
+            analysis: null,
+          });
+        }
+      } catch (err) {
+        sendJson(res, 500, { error: 'OCR processing failed' });
       }
     });
     return;
