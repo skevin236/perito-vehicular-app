@@ -21,6 +21,7 @@ import {
   ItemResult,
 } from '../types/inspection';
 import { computeInspectionStats } from '../utils/scoring';
+import { analyzeVinCloud, VinAnalysisResult } from '../utils/vinValidator';
 
 interface ChecklistScreenProps {
   record: InspectionRecord | null;
@@ -37,6 +38,9 @@ export function ChecklistScreen({
 }: ChecklistScreenProps) {
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('legal');
   const [expandedId, setExpandedId] = useState<string | null>('legal-vin');
+  const [vinInput, setVinInput] = useState('');
+  const [vinResult, setVinResult] = useState<VinAnalysisResult | null>(null);
+  const [vinLoading, setVinLoading] = useState(false);
 
   const allItems = useMemo(
     () => (record ? getItemsForVehicle(record.vehicle.type) : []),
@@ -136,6 +140,40 @@ export function ChecklistScreen({
     onUpdateItem(itemId, {
       ...current,
       photos: current.photos.filter((_, i) => i !== index),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleAnalyzeVin = async () => {
+    const clean = vinInput.trim().toUpperCase().replace(/\s+/g, '');
+    if (!clean) {
+      Alert.alert('Ingresa un VIN', 'Escribe o pega los 17 caracteres del número de chasis (VIN) para analizarlo.');
+      return;
+    }
+    setVinLoading(true);
+    const analysis = await analyzeVinCloud(clean);
+    setVinResult(analysis);
+    setVinLoading(false);
+
+    const current = getItemResult('legal-vin');
+    const autoNote = `VIN: ${analysis.vin} | Resultado: ${analysis.verdict} (${analysis.manufacturer}, ${analysis.country}, Año ${analysis.modelYear})`;
+    const nextNotes = current.notes.includes(`VIN: ${analysis.vin}`)
+      ? current.notes
+      : current.notes
+      ? `${current.notes}\n${autoNote}`
+      : autoNote;
+
+    onUpdateItem('legal-vin', {
+      ...current,
+      status:
+        analysis.verdict === 'FALSO'
+          ? 'critical'
+          : analysis.verdict === 'SOSPECHOSO'
+          ? 'warning'
+          : current.status === 'pending'
+          ? 'ok'
+          : current.status,
+      notes: nextNotes,
       updatedAt: new Date().toISOString(),
     });
   };
@@ -270,6 +308,78 @@ export function ChecklistScreen({
                     <Text style={styles.redFlagLabel}>Señales de alerta / Fraude</Text>
                     <Text style={styles.redFlagText}>{item.redFlags}</Text>
                   </View>
+
+                  {item.id === 'legal-vin' && (
+                    <View style={styles.vinCard}>
+                      <Text style={styles.vinTitle}>Verificador de VIN (¿Original o Falso?)</Text>
+                      <View style={styles.vinInputRow}>
+                        <TextInput
+                          style={styles.vinInput}
+                          placeholder="Ej: 1HGCM82633A004352 (17 caracteres)"
+                          placeholderTextColor={COLORS.textMuted}
+                          autoCapitalize="characters"
+                          maxLength={20}
+                          value={vinInput}
+                          onChangeText={(txt) => setVinInput(txt.toUpperCase())}
+                        />
+                        <TouchableOpacity
+                          style={[styles.vinBtn, vinLoading && { opacity: 0.6 }]}
+                          onPress={handleAnalyzeVin}
+                          disabled={vinLoading}
+                        >
+                          <Ionicons name="scan-outline" size={16} color={COLORS.primaryText} />
+                          <Text style={styles.vinBtnText}>
+                            {vinLoading ? 'Analizando...' : 'Analizar'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {vinResult && (
+                        <View
+                          style={[
+                            styles.vinResultBox,
+                            vinResult.verdict === 'FALSO' && {
+                              backgroundColor: COLORS.critBg,
+                              borderColor: COLORS.critBorder,
+                            },
+                            vinResult.verdict === 'SOSPECHOSO' && {
+                              backgroundColor: COLORS.warnBg,
+                              borderColor: COLORS.warnBorder,
+                            },
+                            vinResult.verdict === 'VALIDO' && {
+                              backgroundColor: COLORS.okBg,
+                              borderColor: COLORS.okBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.vinVerdict,
+                              vinResult.verdict === 'FALSO' && { color: COLORS.critText },
+                              vinResult.verdict === 'SOSPECHOSO' && { color: COLORS.warnText },
+                              vinResult.verdict === 'VALIDO' && { color: COLORS.okText },
+                            ]}
+                          >
+                            {vinResult.verdict === 'VALIDO'
+                              ? 'VIN VÁLIDO (ISO 3779)'
+                              : vinResult.verdict === 'SOSPECHOSO'
+                              ? 'POSIBLE ALTERACIÓN / SOSPECHOSO'
+                              : 'VIN FALSO O INVÁLIDO'}
+                          </Text>
+                          <Text style={styles.vinSummary}>{vinResult.summary}</Text>
+                          <Text style={styles.vinMeta}>
+                            País: {vinResult.country} • Marca: {vinResult.manufacturer} • Año:{' '}
+                            {vinResult.modelYear}
+                          </Text>
+                          {vinResult.issues.map((iss, idx) => (
+                            <Text key={idx} style={styles.vinIssue}>
+                              • {iss}
+                            </Text>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  )}
 
                   {/* Botones de evaluación */}
                   <View style={styles.evalRow}>
@@ -551,4 +661,46 @@ const styles = StyleSheet.create({
     minHeight: 54,
     textAlignVertical: 'top',
   },
+  vinCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+  },
+  vinTitle: { fontSize: 12.5, fontWeight: '700', color: COLORS.text },
+  vinInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  vinInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.card,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  vinBtn: {
+    backgroundColor: COLORS.primaryAccent,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  vinBtnText: { color: COLORS.primaryText, fontSize: 12.5, fontWeight: '700' },
+  vinResultBox: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 4,
+  },
+  vinVerdict: { fontSize: 12.5, fontWeight: '800' },
+  vinSummary: { fontSize: 12, color: COLORS.text, lineHeight: 17 },
+  vinMeta: { fontSize: 11.5, fontWeight: '600', color: COLORS.text, marginTop: 2 },
+  vinIssue: { fontSize: 11.5, color: COLORS.critText, lineHeight: 16 },
 });
