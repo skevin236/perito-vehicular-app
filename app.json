@@ -1,11 +1,20 @@
 {
   "expo": {
-    "name": "perito-vehicular-app",
+    "name": "PeritoPro Vehicular",
     "slug": "perito-vehicular-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permite acceder a tu galería para adjuntar evidencias al peritaje.",
+          "cameraPermission": "Permite usar la cámara para tomar fotos del vehículo durante el peritaje."
+        }
+      ]
+    ],
     "ios": {
       "supportsTablet": true
     },
