@@ -12,7 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 import { AssistantMessage, InspectionRecord } from '../types/inspection';
-import { generateInspectorReply } from '../utils/assistantEngine';
+import { askInspectorCloud } from '../utils/assistantEngine';
 
 interface AssistantScreenProps {
   record: InspectionRecord | null;
@@ -38,7 +38,7 @@ export function AssistantScreen({
     {
       id: 'welcome',
       sender: 'inspector',
-      text: '¡Hola! Soy tu Inspector Virtual de peritaje. Pregúntame cómo revisar cualquier parte del carro o moto, qué señales de fraude buscar, o pídeme el diagnóstico actual de tu inspección.',
+      text: '¡Hola! Soy tu Inspector Virtual de peritaje (conectado a Google Cloud). Pregúntame cómo revisar cualquier parte del carro o moto, qué señales de fraude buscar, o pídeme el diagnóstico actual de tu inspección.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       tips: [
         'Toca cualquiera de las consultas rápidas abajo o escribe tu duda.',
@@ -46,11 +46,12 @@ export function AssistantScreen({
     },
   ]);
   const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
-  const sendMessage = (rawText: string) => {
+  const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text) return;
+    if (!text || isLoading) return;
 
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const userMsg: AssistantMessage = {
@@ -60,17 +61,22 @@ export function AssistantScreen({
       timestamp: now,
     };
 
-    const reply = generateInspectorReply(text, record);
+    setMessages((prev) => [...prev, userMsg]);
+    setInput('');
+    setIsLoading(true);
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+
+    const reply = await askInspectorCloud(text, record);
     const botMsg: AssistantMessage = {
       id: `b-${Date.now() + 1}`,
       sender: 'inspector',
       text: reply.text,
       tips: reply.tips,
-      timestamp: now,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((prev) => [...prev, userMsg, botMsg]);
-    setInput('');
+    setMessages((prev) => [...prev, botMsg]);
+    setIsLoading(false);
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
   };
 

@@ -155,3 +155,58 @@ export function generateInspectorReply(
     ],
   };
 }
+
+export const INSPECTOR_API_URL =
+  'https://peritopro-inspector-api-845031178985.us-east1.run.app/api/inspector/ask';
+
+export async function askInspectorCloud(
+  query: string,
+  record: InspectionRecord | null
+): Promise<{ text: string; tips: string[]; source: 'cloud' | 'offline' }> {
+  try {
+    let context: Record<string, unknown> | undefined;
+    if (record) {
+      const stats = computeInspectionStats(record);
+      const items = getItemsForVehicle(record.vehicle.type);
+      const criticalTitles = items
+        .filter((i) => record.results[i.id]?.status === 'critical')
+        .map((i) => i.title);
+      const pendingTitles = items
+        .filter((i) => !record.results[i.id] || record.results[i.id].status === 'pending')
+        .map((i) => i.title);
+      context = {
+        vehicle: record.vehicle,
+        stats,
+        criticalTitles,
+        pendingTitles,
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(INSPECTOR_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, context }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.text) {
+        return {
+          text: String(data.text),
+          tips: Array.isArray(data.tips) ? data.tips : [],
+          source: 'cloud',
+        };
+      }
+    }
+  } catch {
+    // Respaldo automático offline
+  }
+
+  const local = generateInspectorReply(query, record);
+  return { ...local, source: 'offline' };
+}
+
