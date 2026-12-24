@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -47,6 +49,11 @@ export function ChecklistScreen({
   const [vinLoading, setVinLoading] = useState(false);
   const [vinNotice, setVinNotice] = useState<string | null>(null);
   const [lastVinPhotoB64, setLastVinPhotoB64] = useState<string | null>(null);
+
+  const [soatState, setSoatState] = useState<'Vigente' | 'Vencido'>('Vigente');
+  const [rtmState, setRtmState] = useState<'Vigente' | 'Vencida' | 'No aplica'>('Vigente');
+  const [lienState, setLienState] = useState<'Sin prendas/embargos' | 'Con prenda o embargo'>('Sin prendas/embargos');
+  const [finesState, setFinesState] = useState<'Sin multas' | 'Con multas SIMIT'>('Sin multas');
 
   const allItems = useMemo(
     () => (record ? getItemsForVehicle(record.vehicle.type) : []),
@@ -150,8 +157,8 @@ export function ChecklistScreen({
     try {
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ['images'],
-        quality: 0.7,
-        base64: itemId === 'legal-vin',
+        quality: 0.5,
+        base64: Platform.OS === 'web' || itemId === 'legal-vin',
       };
 
       let res: ImagePicker.ImagePickerResult;
@@ -173,10 +180,17 @@ export function ChecklistScreen({
 
       if (!res.canceled && res.assets[0]?.uri) {
         const asset = res.assets[0];
+        const persistedUri =
+          Platform.OS === 'web' && asset.base64
+            ? asset.base64.startsWith('data:image')
+              ? asset.base64
+              : `data:image/jpeg;base64,${asset.base64}`
+            : asset.uri;
+
         const current = getItemResult(itemId);
         onUpdateItem(itemId, {
           ...current,
-          photos: [...current.photos, asset.uri],
+          photos: [...current.photos, persistedUri],
           updatedAt: new Date().toISOString(),
         });
 
@@ -191,6 +205,26 @@ export function ChecklistScreen({
     } catch {
       Alert.alert('Error', 'No se pudo cargar la imagen en este dispositivo.');
     }
+  };
+
+  const handleApplyLegalSummary = () => {
+    const current = getItemResult('legal-docs');
+    const plateLabel = record.vehicle.plate ? `Placa ${record.vehicle.plate}` : 'Vehículo';
+    const summaryNote = `Consulta RUNT/SIMIT (${plateLabel}): SOAT ${soatState} | RTM ${rtmState} | ${lienState} | ${finesState}.`;
+
+    let nextStatus: InspectionStatus = 'ok';
+    if (lienState === 'Con prenda o embargo' || soatState === 'Vencido' || rtmState === 'Vencida') {
+      nextStatus = 'critical';
+    } else if (finesState === 'Con multas SIMIT') {
+      nextStatus = 'warning';
+    }
+
+    onUpdateItem('legal-docs', {
+      ...current,
+      status: nextStatus,
+      notes: summaryNote,
+      updatedAt: new Date().toISOString(),
+    });
   };
 
   const removePhoto = (itemId: string, index: number) => {
@@ -438,6 +472,101 @@ export function ChecklistScreen({
                           ))}
                         </View>
                       )}
+                    </View>
+                  )}
+
+                  {item.id === 'legal-docs' && (
+                    <View style={styles.vinCard}>
+                      <Text style={styles.vinTitle}>
+                        Consulta Oficial RUNT / SIMIT {record.vehicle.plate ? `(${record.vehicle.plate})` : ''}
+                      </Text>
+                      <View style={styles.linkBtnRow}>
+                        <TouchableOpacity
+                          style={styles.portalBtn}
+                          onPress={() =>
+                            Linking.openURL('https://www.runt.gov.co/consultaCiudadana/#/consultaVehiculo')
+                          }
+                        >
+                          <Ionicons name="open-outline" size={14} color={COLORS.primaryAccent} />
+                          <Text style={styles.portalBtnText}>Abrir RUNT (SOAT / RTM)</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.portalBtn}
+                          onPress={() =>
+                            Linking.openURL('https://www.fcm.org.co/simit/#/home-public')
+                          }
+                        >
+                          <Ionicons name="open-outline" size={14} color={COLORS.primaryAccent} />
+                          <Text style={styles.portalBtnText}>Abrir SIMIT (Multas)</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      <Text style={styles.legalSubLabel}>Registra lo que encontraste para generar la observación:</Text>
+
+                      <View style={styles.legalRow}>
+                        <Text style={styles.legalField}>SOAT:</Text>
+                        {(['Vigente', 'Vencido'] as const).map((opt) => (
+                          <TouchableOpacity
+                            key={opt}
+                            style={[styles.miniChip, soatState === opt && styles.miniChipActive]}
+                            onPress={() => setSoatState(opt)}
+                          >
+                            <Text style={[styles.miniChipText, soatState === opt && styles.miniChipTextActive]}>
+                              {opt}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <View style={styles.legalRow}>
+                        <Text style={styles.legalField}>RTM:</Text>
+                        {(['Vigente', 'Vencida', 'No aplica'] as const).map((opt) => (
+                          <TouchableOpacity
+                            key={opt}
+                            style={[styles.miniChip, rtmState === opt && styles.miniChipActive]}
+                            onPress={() => setRtmState(opt)}
+                          >
+                            <Text style={[styles.miniChipText, rtmState === opt && styles.miniChipTextActive]}>
+                              {opt}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <View style={styles.legalRow}>
+                        <Text style={styles.legalField}>Prenda:</Text>
+                        {(['Sin prendas/embargos', 'Con prenda o embargo'] as const).map((opt) => (
+                          <TouchableOpacity
+                            key={opt}
+                            style={[styles.miniChip, lienState === opt && styles.miniChipActive]}
+                            onPress={() => setLienState(opt)}
+                          >
+                            <Text style={[styles.miniChipText, lienState === opt && styles.miniChipTextActive]}>
+                              {opt === 'Sin prendas/embargos' ? 'Libre' : 'Con prenda'}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <View style={styles.legalRow}>
+                        <Text style={styles.legalField}>Multas:</Text>
+                        {(['Sin multas', 'Con multas SIMIT'] as const).map((opt) => (
+                          <TouchableOpacity
+                            key={opt}
+                            style={[styles.miniChip, finesState === opt && styles.miniChipActive]}
+                            onPress={() => setFinesState(opt)}
+                          >
+                            <Text style={[styles.miniChipText, finesState === opt && styles.miniChipTextActive]}>
+                              {opt === 'Sin multas' ? 'Al día' : 'Con multas'}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <TouchableOpacity style={styles.applyLegalBtn} onPress={handleApplyLegalSummary}>
+                        <Ionicons name="checkmark-done-outline" size={15} color={COLORS.primaryText} />
+                        <Text style={styles.applyLegalBtnText}>Generar observación y evaluar</Text>
+                      </TouchableOpacity>
                     </View>
                   )}
 
@@ -776,4 +905,44 @@ const styles = StyleSheet.create({
   },
   rescanBtnText: { fontSize: 12, fontWeight: '600', color: COLORS.primaryAccent },
   vinNoticeText: { fontSize: 12, color: COLORS.warnText, lineHeight: 16, fontWeight: '500' },
+  linkBtnRow: { flexDirection: 'row', gap: 8 },
+  portalBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  portalBtnText: { fontSize: 11.5, fontWeight: '700', color: COLORS.primaryAccent },
+  legalSubLabel: { fontSize: 11.5, color: COLORS.textMuted, marginTop: 2 },
+  legalRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  legalField: { fontSize: 12, fontWeight: '700', color: COLORS.text, width: 52 },
+  miniChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.card,
+  },
+  miniChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  miniChipText: { fontSize: 11.5, fontWeight: '600', color: COLORS.text },
+  miniChipTextActive: { color: COLORS.primaryText },
+  applyLegalBtn: {
+    marginTop: 4,
+    backgroundColor: COLORS.primaryAccent,
+    borderRadius: 10,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  applyLegalBtnText: { color: COLORS.primaryText, fontSize: 12.5, fontWeight: '700' },
 });
